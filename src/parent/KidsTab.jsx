@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { supabase } from "../supabaseClient";
 import { sendNotification } from "../pushManager";
 import { todayInRiyadh } from "../notice";
+import { rewardFor } from "../prayers";
 
 const EXCEPTIONAL = /^\[Exceptional\]\s*/;
 
@@ -24,7 +25,7 @@ export default function KidsTab({ user, notify, refreshKey }) {
             supabase.from('wallet_transactions').select('kid_id, amount').eq('wallet', 'points'),
             supabase
                 .from('task_occurrences')
-                .select('id, kid_id, status, tasks:task_id (title, reward, assigned_kid, recurrence)')
+                .select('id, kid_id, status, scheduled_date, completed_at, tasks:task_id (title, reward, assigned_kid, recurrence, task_type)')
                 .eq('scheduled_date', todayInRiyadh()),
         ]);
         const pointMap = {};
@@ -43,17 +44,20 @@ export default function KidsTab({ user, notify, refreshKey }) {
 
     // For a task the kid did but didn't tap Done on: approve and pay straight away.
     async function markDone(task) {
+        // Keep the time the kid tapped Done, if they did: an on-time prayer pays double (src/prayers.js).
+        const doneAt = (task.status === 'waiting_parent' && task.completed_at) || new Date().toISOString();
         const { data: claimed } = await supabase
             .from('task_occurrences')
-            .update({ status: 'approved', completed_at: new Date().toISOString(), updated_by_name: user?.name || "Parent" })
+            .update({ status: 'approved', completed_at: doneAt, updated_by_name: user?.name || "Parent" })
             .eq('id', task.id)
             .in('status', ['pending', 'waiting_parent'])
             .select('id');
         if (claimed?.length) {
+            const { amount, onTime } = await rewardFor(task, doneAt);
             await supabase.from('wallet_transactions').insert({
-                kid_id: task.kid_id, wallet: 'points', amount: task.tasks?.reward, type: 'reward', occurrence_id: task.id,
+                kid_id: task.kid_id, wallet: 'points', amount, type: 'reward', occurrence_id: task.id,
             });
-            notify(`"${task.tasks?.title}" done: +${task.tasks?.reward} ⭐`);
+            notify(`"${task.tasks?.title}" done: +${amount} ⭐${onTime ? ' (prayed on time, double 🕌)' : ''}`);
         }
         load();
     }
