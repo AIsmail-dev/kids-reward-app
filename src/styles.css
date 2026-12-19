@@ -572,3 +572,90 @@ h3 {
   font-weight: 900;
   color: #FFF;
 }
+
+/* ---- Prayer moments (src/PrayerMoments.jsx) ---- */
+.prayer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(43, 45, 66, 0.55);
+  overflow: hidden;
+  animation: prayer-fade 0.25s ease-out;
+}
+.prayer-overlay.celebrate {
+  background: radial-gradient(circle at 50% 40%, rgba(255, 217, 61, 0.55), rgba(43, 45, 66, 0.75) 70%);
+}
+.prayer-burst, .prayer-sheet {
+  position: relative;
+  max-width: 380px;
+  width: 100%;
+  background: var(--white);
+  border-radius: 28px;
+  padding: 28px 22px 22px;
+  text-align: center;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+}
+.prayer-burst { animation: prayer-pop 0.6s cubic-bezier(0.18, 1.6, 0.5, 1); overflow: hidden; }
+.prayer-sheet { animation: prayer-rise 0.35s ease-out; }
+.prayer-burst h2, .prayer-sheet h2 { margin: 6px 0; font-size: 1.7rem; color: var(--text-main); position: relative; }
+.prayer-big { font-size: 1.25rem; line-height: 1.7; margin: 6px 0 10px; position: relative; }
+.prayer-small { font-size: 0.9rem; color: #6c7080; margin: 8px 0 14px; position: relative; }
+.prayer-verse { font-size: 1.15rem; color: #2e7d4f; background: #eef9f0; border-radius: 14px; padding: 10px; margin: 8px 0; }
+.prayer-emoji { font-size: 5rem; line-height: 1; position: relative; animation: prayer-bounce 1.2s ease-in-out infinite; }
+.prayer-emoji.gentle { font-size: 4rem; animation: prayer-sway 2.4s ease-in-out infinite; }
+.prayer-rays {
+  position: absolute;
+  top: -120px; left: 50%;
+  width: 420px; height: 420px;
+  margin-left: -210px;
+  background: repeating-conic-gradient(rgba(255, 217, 61, 0.35) 0deg 12deg, transparent 12deg 24deg);
+  border-radius: 50%;
+  animation: prayer-spin 12s linear infinite;
+}
+.prayer-stars { position: relative; font-size: 2rem; display: flex; justify-content: center; gap: 18px; }
+.prayer-stars span { animation: prayer-twinkle 1s ease-in-out infinite; }
+.prayer-stars span:nth-child(2) { animation-delay: 0.3s; font-size: 2.6rem; }
+.prayer-stars span:nth-child(3) { animation-delay: 0.6s; }
+.prayer-points {
+  position: relative;
+  display: inline-block;
+  font-size: 2.4rem;
+  font-weight: 800;
+  color: #fff;
+  background: linear-gradient(135deg, var(--warning), #FFB300);
+  border-radius: 20px;
+  padding: 6px 22px;
+  margin: 4px 0;
+  animation: prayer-pulse 1s ease-in-out infinite;
+}
+.prayer-points small { display: block; font-size: 0.9rem; font-weight: 700; }
+.confetti {
+  position: absolute;
+  top: -20px;
+  animation-name: prayer-confetti;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  pointer-events: none;
+}
+.pray-first-card { text-align: center; cursor: pointer; border: 3px solid var(--warning); }
+
+@keyframes prayer-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes prayer-pop { 0% { transform: scale(0.3); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes prayer-rise { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes prayer-bounce { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-14px) scale(1.08); } }
+@keyframes prayer-sway { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+@keyframes prayer-spin { to { transform: rotate(360deg); } }
+@keyframes prayer-twinkle { 0%, 100% { transform: scale(1) rotate(0); opacity: 1; } 50% { transform: scale(1.35) rotate(20deg); opacity: 0.7; } }
+@keyframes prayer-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+@keyframes prayer-confetti {
+  0% { transform: translate(0, 0) rotate(0); opacity: 1; }
+  100% { transform: translate(var(--drift), 110vh) rotate(720deg); opacity: 0.9; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .prayer-overlay *, .prayer-overlay { animation-duration: 0.01s !important; animation-iteration-count: 1 !important; }
+  .confetti { display: none; }
+}

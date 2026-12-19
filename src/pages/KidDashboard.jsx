@@ -3,6 +3,8 @@ import { supabase } from "../supabaseClient";
 import { useNavigate } from "react-router-dom";
 import { requestPushPermission, sendNotification } from "../pushManager";
 import { useNotice, useAutoRefresh, todayInRiyadh, timeInRiyadh, logout } from "../notice";
+import { getPrayerTimes, prayerOf, prayerWindow, missedPrayers, isOnTime, ON_TIME_MULTIPLIER } from "../prayers";
+import { PrayerCelebration, PrayFirstSheet } from "../PrayerMoments";
 
 const SCREEN_MINUTES = [15, 30, 60];
 // Sony's play-time limits move in 15-minute steps.
@@ -19,6 +21,9 @@ export default function KidDashboard() {
   const [sending, setSending] = useState(false);
   const [moneyDest, setMoneyDest] = useState(null);
   const [moneyAmount, setMoneyAmount] = useState("");
+  const [prayerTimes, setPrayerTimes] = useState(null);
+  const [celebration, setCelebration] = useState(null); // { title, reward } of a prayer done on time
+  const [prayFirst, setPrayFirst] = useState(null); // prayers due but not done, when screen time is asked for
   const [noticeElement, notify] = useNotice();
   const isPushSupported = 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window;
   const [pushEnabled, setPushEnabled] = useState(isPushSupported && Notification.permission === 'granted');
@@ -36,6 +41,7 @@ export default function KidDashboard() {
     fetchTasks();
     fetchPoints();
     fetchRequests();
+    fetchPrayerTimes();
     fetchRates();
     fetchDestinations();
 
@@ -46,6 +52,7 @@ export default function KidDashboard() {
 
   useAutoRefresh(() => {
     fetchTasks();
+    fetchPrayerTimes();
     fetchPoints();
     fetchRequests();
   });
@@ -56,10 +63,13 @@ export default function KidDashboard() {
       .select(`
         id,
         status,
+        scheduled_date,
+        completed_at,
         tasks:task_id!inner (
           title,
           reward,
-          assigned_kid
+          assigned_kid,
+          task_type
         )
       `)
       .eq('tasks.assigned_kid', kidId)
@@ -67,6 +77,19 @@ export default function KidDashboard() {
 
     if (error) console.error("Error fetching tasks:", error);
     else setTasks(data || []);
+    return error ? null : data || [];
+  }
+
+  // Today's prayer times: for the on-time bonus and the prayer check before screen time.
+  async function fetchPrayerTimes() {
+    try {
+      const times = await getPrayerTimes(todayInRiyadh());
+      setPrayerTimes(times);
+      return times;
+    } catch (err) {
+      console.error("Error fetching prayer times:", err);
+      return null;
+    }
   }
 
   async function fetchPoints() {
@@ -113,7 +136,9 @@ export default function KidDashboard() {
   const reserved = requests.filter(r => r.status === 'pending').reduce((sum, r) => sum + Number(r.points_cost || 0), 0);
   const available = points - reserved;
 
-  async function markDone(id, taskTitle) {
+  async function markDone(t) {
+    const id = t.id, taskTitle = t.tasks?.title;
+    const doneAt = new Date();
     // Hide the button immediately so repeated taps can't re-send while the request is in flight
     setTasks(prev => prev.map(t => t.id === id ? { ...t, status: 'waiting_parent' } : t));
 
@@ -135,13 +160,38 @@ export default function KidDashboard() {
         url: '/parent',
         type: 'notify_parent'
       });
-      notify("Sent to your parent! 🚀");
+      // A prayer done within its time gets the big celebration (and double points on approval).
+      const prayer = prayerOf(t.tasks);
+      if (prayer && Number(t.tasks?.reward) > 0 && isOnTime(prayerTimes, prayer.name, doneAt)) {
+        setCelebration({ title: prayer.label, reward: t.tasks.reward });
+      } else {
+        notify("Sent to your parent! 🚀");
+      }
     }
     fetchTasks();
   }
 
+  // Screen time and PlayStation only once every prayer whose time has come today is done.
+  const missed = prayerTimes ? missedPrayers(prayerTimes, tasks) : [];
+  const missedText = missed.map(p => p.label).join(' و');
+
   async function ask(wallet, amount, destination) {
     setSending(true);
+    if (wallet === 'screen_time' || wallet === 'playstation_time') {
+      // Check again with fresh data: the page may have been open since before the last adhan.
+      const [freshTasks, times] = await Promise.all([fetchTasks(), fetchPrayerTimes()]);
+      if (!freshTasks || !times) {
+        setSending(false);
+        notify("Couldn't check prayer times. Try again in a moment.", 'error');
+        return;
+      }
+      const notYet = missedPrayers(times, freshTasks);
+      if (notYet.length) {
+        setSending(false);
+        setPrayFirst(notYet); // explains why, with the Arabic voice clip
+        return;
+      }
+    }
     const { error } = await supabase.from('wallet_requests').insert({
       kid_id: kidId,
       wallet,
@@ -195,6 +245,13 @@ export default function KidDashboard() {
   return (
     <div className="app-wrapper">
       {noticeElement}
+      <PrayerCelebration celebration={celebration} kidName={user?.name} onClose={() => setCelebration(null)} />
+      <PrayFirstSheet
+        missed={prayFirst}
+        kidName={user?.name}
+        onClose={() => setPrayFirst(null)}
+        onGoPray={() => { setPrayFirst(null); setActiveTab('today'); fetchTasks(); }}
+      />
       <div className="content-area">
         <div className="top-bar">
           <h1>Hi, {user?.name}! 👋</h1>
@@ -232,15 +289,27 @@ export default function KidDashboard() {
 
             {tasks.map(t => {
               const reward = Number(t.tasks?.reward || 0);
+              // A prayer still to do within its time pays double: show it, and until when.
+              const prayer = prayerOf(t.tasks);
+              const slot = prayer && prayerTimes && t.status === 'pending' && reward > 0
+                ? prayerWindow(prayerTimes, prayer.name) : null;
+              const now = new Date();
+              const bonusNow = slot && now >= slot.start && now < slot.end;
               return (
                 <div key={t.id} className="card">
                   <div className="row">
                     <h3 style={{ margin: 0, fontSize: "1.2rem", flex: 1 }}>{t.tasks?.title?.replace(EXCEPTIONAL, '')}</h3>
-                    <span className="pill">{reward > 0 ? '+' : ''}{reward} ⭐</span>
+                    <span className="pill">{reward > 0 ? '+' : ''}{bonusNow ? reward * ON_TIME_MULTIPLIER : reward} ⭐</span>
                   </div>
+                  {bonusNow && (
+                    <div className="status-line ok">🕌 Double points if you pray before {timeInRiyadh(slot.end.toISOString())}!</div>
+                  )}
+                  {slot && now < slot.start && (
+                    <div className="status-line">🕌 Pray it on time (from {timeInRiyadh(slot.start.toISOString())}) for {reward * ON_TIME_MULTIPLIER} ⭐</div>
+                  )}
 
                   {t.status === "pending" && (
-                    <button className="button button-green" onClick={() => markDone(t.id, t.tasks?.title)}>
+                    <button className="button button-green" onClick={() => markDone(t)}>
                       Done ✅
                     </button>
                   )}
@@ -271,6 +340,14 @@ export default function KidDashboard() {
                   );
                 })}
               </>
+            )}
+
+            {missed.length > 0 && (
+              <div className="card pray-first-card" onClick={() => setPrayFirst(missed)}>
+                <span style={{ fontSize: "2rem" }}>🕌</span>
+                <h3 style={{ margin: "4px 0" }} dir="rtl">الصلاة أولاً: {missedText}</h3>
+                <p className="muted">Screen time and PlayStation open once you've prayed and tapped Done. Tap to hear why 🔊</p>
+              </div>
             )}
 
             <h2 className="section-title">⏰ Screen Time</h2>

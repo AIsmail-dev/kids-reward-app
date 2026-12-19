@@ -4,6 +4,7 @@ import { sendNotification } from "../pushManager";
 import { callFamilyLink } from "../familyLink";
 import { callPlayStation } from "../playStation";
 import { todayInRiyadh, timeInRiyadh } from "../notice";
+import { rewardFor } from "../prayers";
 
 const daysAgoInRiyadh = (days) =>
     new Date(Date.now() - days * 864e5).toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' });
@@ -29,7 +30,7 @@ export default function ApproveTab({ user, notify, onCount, refreshKey }) {
             supabase.from('wallet_transactions').select('kid_id, amount').eq('wallet', 'points'),
             supabase
                 .from('task_occurrences')
-                .select('id, kid_id, scheduled_date, tasks:task_id (title, reward, assigned_kid)')
+                .select('id, kid_id, scheduled_date, completed_at, tasks:task_id (title, reward, assigned_kid, task_type)')
                 .eq('status', 'waiting_parent')
                 // Only the last week: older unapproved tasks are stale, and "Approve all" would pay them out.
                 .gte('scheduled_date', daysAgoInRiyadh(6))
@@ -51,7 +52,12 @@ export default function ApproveTab({ user, notify, onCount, refreshKey }) {
         const approved = (reqs || []).filter(r => r.status === 'approved');
         setNames(nameMap);
         setPoints(pointMap);
-        setDoneTasks((occ || []).map(o => ({ ...o, kid_id: o.kid_id || o.tasks?.assigned_kid })));
+        // payout: what approving pays, double for a prayer done within its time (src/prayers.js).
+        setDoneTasks(await Promise.all((occ || []).map(async o => ({
+            ...o,
+            kid_id: o.kid_id || o.tasks?.assigned_kid,
+            payout: await rewardFor(o),
+        }))));
         setRequests(pending);
         setToDo(approved);
         setUnit(rate?.unit_label || "");
@@ -69,16 +75,17 @@ export default function ApproveTab({ user, notify, onCount, refreshKey }) {
             .select('id');
 
         if (claimed?.length) {
+            const { amount, onTime } = task.payout || await rewardFor(task);
             await supabase.from('wallet_transactions').insert({
                 kid_id: task.kid_id,
                 wallet: 'points',
-                amount: task.tasks?.reward,
+                amount,
                 type: 'reward',
                 occurrence_id: task.id,
             });
             sendNotification({
                 title: 'Task Approved! 🌟',
-                message: `"${task.tasks?.title}" approved: +${task.tasks?.reward} ⭐`,
+                message: `"${task.tasks?.title}" approved: +${amount} ⭐${onTime ? ' (on time, double! 🕌)' : ''}`,
                 targetKidId: task.kid_id,
                 url: '/kid',
                 type: 'notify_kid'
@@ -313,7 +320,7 @@ export default function ApproveTab({ user, notify, onCount, refreshKey }) {
                         <div key={t.id} className="card">
                             <div className="row">
                                 <strong>{names[t.kid_id] || 'Unknown'} · {t.tasks?.title}</strong>
-                                <span className="pill">+{t.tasks?.reward} ⭐</span>
+                                <span className="pill">+{t.payout?.amount ?? t.tasks?.reward} ⭐{t.payout?.onTime ? ' 🕌 on time' : ''}</span>
                             </div>
                             {t.scheduled_date !== today && <p className="muted">From {t.scheduled_date}</p>}
                             <div className="row">
